@@ -1,14 +1,27 @@
-// App.jsx
+// App.js
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, StatusBar } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
+import { useFonts, Rajdhani_400Regular, Rajdhani_500Medium, Rajdhani_600SemiBold, Rajdhani_700Bold } from '@expo-google-fonts/rajdhani';
+import * as SplashScreen from 'expo-splash-screen';
 import { initDatabase } from './src/db/database';
 import MainNavigator from './src/navigation/MainNavigator';
 import { colors } from './src/theme/phantomUI';
+// Agrega el import arriba
+import ScanlineBackground from './src/components/ScanlineBackground';
+
+SplashScreen.preventAutoHideAsync();
 
 export default function App() {
   const [dbReady, setDbReady] = useState(false);
   const [error, setError]     = useState(null);
+
+  const [fontsLoaded] = useFonts({
+    Rajdhani_400Regular,
+    Rajdhani_500Medium,
+    Rajdhani_600SemiBold,
+    Rajdhani_700Bold,
+  });
 
   useEffect(() => {
     try {
@@ -19,6 +32,12 @@ export default function App() {
     }
   }, []);
 
+  useEffect(() => {
+    if (fontsLoaded && dbReady) {
+      SplashScreen.hideAsync();
+    }
+  }, [fontsLoaded, dbReady]);
+
   if (error) {
     return (
       <View style={styles.errorContainer}>
@@ -27,22 +46,21 @@ export default function App() {
     );
   }
 
-  if (!dbReady) {
+  if (!fontsLoaded || !dbReady) {
     return (
       <View style={styles.loadingContainer}>
         <Text style={styles.loadingText}>◈ VELVET WALLET</Text>
-        <Text style={styles.loadingSubtext}>Iniciando sistema...</Text>
+        <Text style={styles.loadingSubtext}>// INICIANDO SISTEMA //</Text>
       </View>
     );
   }
 
   return (
     <NavigationContainer>
-      <StatusBar
-        barStyle="light-content"
-        backgroundColor={colors.background}
-      />
-      <MainNavigator />
+      <StatusBar barStyle="light-content" backgroundColor={colors.background} />
+      <ScanlineBackground>
+        <MainNavigator />
+      </ScanlineBackground>
     </NavigationContainer>
   );
 }
@@ -56,14 +74,16 @@ const styles = StyleSheet.create({
     gap:             12,
   },
   loadingText: {
-    color:      colors.accent,
-    fontSize:   28,
-    fontWeight: '900',
-    letterSpacing: 4,
+    color:         colors.accent,
+    fontSize:      28,
+    fontFamily:    'Rajdhani_700Bold',
+    letterSpacing: 6,
   },
   loadingSubtext: {
-    color:    colors.textSecondary,
-    fontSize: 14,
+    color:         colors.textSecondary,
+    fontFamily:    'Rajdhani_500Medium',
+    fontSize:      13,
+    letterSpacing: 3,
   },
   errorContainer: {
     flex:            1,

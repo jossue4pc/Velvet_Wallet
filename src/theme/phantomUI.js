@@ -100,4 +100,13 @@ export const colors = {
     spacing,
     borderRadius,
     shadows,
+    fonts,
   };
+
+  // Agrega esto al final de phantomUI.js, antes del export default
+export const fonts = {
+  regular:  'Rajdhani_400Regular',
+  medium:   'Rajdhani_500Medium',
+  semibold: 'Rajdhani_600SemiBold',
+  bold:     'Rajdhani_700Bold',
+};
