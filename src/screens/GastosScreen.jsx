@@ -12,6 +12,8 @@ import {
 import { colors, typography, spacing, borderRadius, fonts } from '../theme/phantomUI';
 import MonthSelector from '../components/MonthSelector';
 import PhantomButton from '../components/PhantomButton';
+import MoneyInput from '../components/MoneyInput';
+import KeyboardModal from '../components/KeyboardModal';
 
 const CATEGORIAS = ['General','Arriendo','Servicios','Alimentación','Transporte','Salud','Educación','Entretenimiento','Otro'];
 
@@ -98,8 +100,8 @@ export default function GastosScreen() {
   };
 
   const handleGuardarFijo = () => {
-    if (!descFijo.trim() || !montoFijo.trim()) { Alert.alert('Error', 'Completa todos los campos'); return; }
-    const montoNum = parseFloat(montoFijo.replace(/\./g, '').replace(',', '.'));
+    if (!descFijo.trim() || !montoFijo) { Alert.alert('Error', 'Completa todos los campos'); return; }
+    const montoNum = parseFloat(montoFijo);
     if (isNaN(montoNum) || montoNum <= 0) { Alert.alert('Error', 'Monto inválido'); return; }
     if (editandoFijo) {
       editarGastoFijo(editandoFijo.id, descFijo.trim(), montoNum, categoriaFijo);
@@ -110,6 +112,7 @@ export default function GastosScreen() {
     cargarDatos();
   };
 
+
   const handleEliminarFijo = (id, desc) => {
     Alert.alert('◈ ELIMINAR', `¿Eliminar "${desc}"?`, [
       { text: 'Cancelar', style: 'cancel' },
@@ -118,8 +121,8 @@ export default function GastosScreen() {
   };
 
   const handleGuardarVariable = () => {
-    if (!descVariable.trim() || !montoVariable.trim()) { Alert.alert('Error', 'Completa todos los campos'); return; }
-    const montoNum = parseFloat(montoVariable.replace(/\./g, '').replace(',', '.'));
+    if (!descVariable.trim() || !montoVariable) { Alert.alert('Error', 'Completa todos los campos'); return; }
+    const montoNum = parseFloat(montoVariable);
     if (isNaN(montoNum) || montoNum <= 0) { Alert.alert('Error', 'Monto inválido'); return; }
     agregarGastoVariable(descVariable.trim(), montoNum, categoriaVariable, mes, anio);
     setDescVariable(''); setMontoVariable(''); setCategoriaVariable('General');
@@ -296,116 +299,102 @@ export default function GastosScreen() {
       </PhantomButton>
 
       {/* MODAL GASTO FIJO */}
-      <Modal visible={modalFijo} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalCornerTL} />
-            <View style={styles.modalCornerBR} />
-            <Text style={styles.modalTitle}>{editandoFijo ? '◈ EDITAR GASTO FIJO' : '◈ NUEVO GASTO FIJO'}</Text>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>DESCRIPCIÓN</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Ej: Arriendo, Luz, Internet..."
-                placeholderTextColor={colors.textMuted}
-                value={descFijo}
-                onChangeText={setDescFijo}
-              />
-            </View>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>MONTO (CLP)</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Ej: 350000"
-                placeholderTextColor={colors.textMuted}
-                value={montoFijo}
-                onChangeText={setMontoFijo}
-                keyboardType="numeric"
-              />
-            </View>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>CATEGORÍA</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catScroll}>
-                {CATEGORIAS.map(cat => (
-                  <PhantomButton
-                    key={cat}
-                    style={[styles.catChip, categoriaFijo === cat && styles.catChipActive]}
-                    onPress={() => setCategoriaFijo(cat)}
-                  >
-                    <Text style={[styles.catChipText, categoriaFijo === cat && styles.catChipTextActive]}>
-                      {cat}
-                    </Text>
-                  </PhantomButton>
-                ))}
-              </ScrollView>
-            </View>
-            <View style={styles.modalButtons}>
-              <PhantomButton style={styles.cancelBtn} onPress={() => setModalFijo(false)}>
-                <Text style={styles.cancelBtnText}>CANCELAR</Text>
-              </PhantomButton>
-              <PhantomButton style={styles.confirmBtn} onPress={handleGuardarFijo}>
-                <Text style={styles.confirmBtnText}>GUARDAR</Text>
-              </PhantomButton>
-            </View>
-          </View>
+      <KeyboardModal visible={modalFijo} onClose={() => setModalFijo(false)}>
+        <View style={styles.modalCornerTL} />
+        <View style={styles.modalCornerBR} />
+        <Text style={styles.modalTitle}>{editandoFijo ? '◈ EDITAR GASTO FIJO' : '◈ NUEVO GASTO FIJO'}</Text>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>DESCRIPCIÓN</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Ej: Arriendo, Luz, Internet..."
+            placeholderTextColor={colors.textMuted}
+            value={descFijo}
+            onChangeText={setDescFijo}
+          />
         </View>
-      </Modal>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>MONTO (CLP)</Text>
+          <MoneyInput
+            value={montoFijo ? parseFloat(montoFijo) : 0}
+            onChangeValue={(val) => setMontoFijo(String(val))}
+            placeholder="Ej: 350.000"
+          />
+        </View>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>CATEGORÍA</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catScroll}>
+            {CATEGORIAS.map(cat => (
+              <PhantomButton
+                key={cat}
+                style={[styles.catChip, categoriaFijo === cat && styles.catChipActive]}
+                onPress={() => setCategoriaFijo(cat)}
+              >
+                <Text style={[styles.catChipText, categoriaFijo === cat && styles.catChipTextActive]}>
+                  {cat}
+                </Text>
+              </PhantomButton>
+            ))}
+          </ScrollView>
+        </View>
+        <View style={styles.modalButtons}>
+          <PhantomButton style={styles.cancelBtn} onPress={() => setModalFijo(false)}>
+            <Text style={styles.cancelBtnText}>CANCELAR</Text>
+          </PhantomButton>
+          <PhantomButton style={styles.confirmBtn} onPress={handleGuardarFijo}>
+            <Text style={styles.confirmBtnText}>GUARDAR</Text>
+          </PhantomButton>
+        </View>
+      </KeyboardModal>
 
       {/* MODAL GASTO VARIABLE */}
-      <Modal visible={modalVariable} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalCornerTL} />
-            <View style={styles.modalCornerBR} />
-            <Text style={styles.modalTitle}>◈ NUEVO GASTO VARIABLE</Text>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>DESCRIPCIÓN</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Ej: Supermercado, Taxi..."
-                placeholderTextColor={colors.textMuted}
-                value={descVariable}
-                onChangeText={setDescVariable}
-              />
-            </View>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>MONTO (CLP)</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Ej: 50000"
-                placeholderTextColor={colors.textMuted}
-                value={montoVariable}
-                onChangeText={setMontoVariable}
-                keyboardType="numeric"
-              />
-            </View>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>CATEGORÍA</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catScroll}>
-                {CATEGORIAS.map(cat => (
-                  <PhantomButton
-                    key={cat}
-                    style={[styles.catChip, categoriaVariable === cat && styles.catChipActive]}
-                    onPress={() => setCategoriaVariable(cat)}
-                  >
-                    <Text style={[styles.catChipText, categoriaVariable === cat && styles.catChipTextActive]}>
-                      {cat}
-                    </Text>
-                  </PhantomButton>
-                ))}
-              </ScrollView>
-            </View>
-            <View style={styles.modalButtons}>
-              <PhantomButton style={styles.cancelBtn} onPress={() => { setModalVariable(false); setDescVariable(''); setMontoVariable(''); }}>
-                <Text style={styles.cancelBtnText}>CANCELAR</Text>
-              </PhantomButton>
-              <PhantomButton style={styles.confirmBtn} onPress={handleGuardarVariable}>
-                <Text style={styles.confirmBtnText}>CONFIRMAR</Text>
-              </PhantomButton>
-            </View>
-          </View>
+      <KeyboardModal visible={modalVariable} onClose={() => { setModalVariable(false); setDescVariable(''); setMontoVariable(''); }}>
+        <View style={styles.modalCornerTL} />
+        <View style={styles.modalCornerBR} />
+        <Text style={styles.modalTitle}>◈ NUEVO GASTO VARIABLE</Text>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>DESCRIPCIÓN</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Ej: Supermercado, Taxi..."
+            placeholderTextColor={colors.textMuted}
+            value={descVariable}
+            onChangeText={setDescVariable}
+          />
         </View>
-      </Modal>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>MONTO (CLP)</Text>
+          <MoneyInput
+            value={montoVariable ? parseFloat(montoVariable) : 0}
+            onChangeValue={(val) => setMontoVariable(String(val))}
+            placeholder="Ej: 50.000"
+          />
+        </View>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>CATEGORÍA</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.catScroll}>
+            {CATEGORIAS.map(cat => (
+              <PhantomButton
+                key={cat}
+                style={[styles.catChip, categoriaVariable === cat && styles.catChipActive]}
+                onPress={() => setCategoriaVariable(cat)}
+              >
+                <Text style={[styles.catChipText, categoriaVariable === cat && styles.catChipTextActive]}>
+                  {cat}
+                </Text>
+              </PhantomButton>
+            ))}
+          </ScrollView>
+        </View>
+        <View style={styles.modalButtons}>
+          <PhantomButton style={styles.cancelBtn} onPress={() => { setModalVariable(false); setDescVariable(''); setMontoVariable(''); }}>
+            <Text style={styles.cancelBtnText}>CANCELAR</Text>
+          </PhantomButton>
+          <PhantomButton style={styles.confirmBtn} onPress={handleGuardarVariable}>
+            <Text style={styles.confirmBtnText}>CONFIRMAR</Text>
+          </PhantomButton>
+        </View>
+      </KeyboardModal>
     </View>
   );
 }

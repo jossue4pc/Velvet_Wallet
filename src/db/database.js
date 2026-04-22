@@ -1,16 +1,20 @@
 // src/db/database.js
 import * as SQLite from 'expo-sqlite';
 
-const db = SQLite.openDatabaseSync('velvet_wallet_v2.db');
+const db = SQLite.openDatabaseSync('velvet_wallet_v3.db');
 
 export const initDatabase = () => {
   db.execSync(`
     PRAGMA journal_mode = WAL;
 
-    CREATE TABLE IF NOT EXISTS configuracion (
-      clave TEXT PRIMARY KEY,
-      valor TEXT NOT NULL
-    );
+    CREATE TABLE IF NOT EXISTS sueldos (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  monto      REAL    NOT NULL,
+  mes        INTEGER NOT NULL,
+  anio       INTEGER NOT NULL,
+  created_at TEXT    DEFAULT (datetime('now')),
+  UNIQUE(mes, anio)
+);
 
     CREATE TABLE IF NOT EXISTS ingresos_extra (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -54,13 +58,15 @@ export const initDatabase = () => {
     );
 
     CREATE TABLE IF NOT EXISTS meta_ahorro (
-      id             INTEGER PRIMARY KEY AUTOINCREMENT,
-      descripcion    TEXT    NOT NULL,
-      monto_objetivo REAL    NOT NULL,
-      monto_actual   REAL    DEFAULT 0,
-      fecha_objetivo TEXT    NULL,
-      activo         INTEGER DEFAULT 1,
-      created_at     TEXT    DEFAULT (datetime('now'))
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      descripcion     TEXT    NOT NULL,
+      monto_objetivo  REAL    NOT NULL,
+      monto_actual    REAL    DEFAULT 0,
+      fecha_objetivo  TEXT    NULL,
+      aporte_fijo     REAL    DEFAULT 0,
+      aporte_automatico INTEGER DEFAULT 0,
+      activo          INTEGER DEFAULT 1,
+      created_at      TEXT    DEFAULT (datetime('now'))
     );
 
     CREATE TABLE IF NOT EXISTS meta_movimientos (
@@ -196,18 +202,18 @@ export const obtenerMeta = () => {
   );
 };
 
-export const crearMeta = (descripcion, montoObjetivo, fechaObjetivo = null) => {
+export const crearMeta = (descripcion, montoObjetivo, fechaObjetivo = null, aporteFijo = 0, aporteAutomatico = 0) => {
   db.runSync('UPDATE meta_ahorro SET activo = 0');
   return db.runSync(
-    'INSERT INTO meta_ahorro (descripcion, monto_objetivo, fecha_objetivo) VALUES (?, ?, ?)',
-    [descripcion, montoObjetivo, fechaObjetivo]
+    'INSERT INTO meta_ahorro (descripcion, monto_objetivo, fecha_objetivo, aporte_fijo, aporte_automatico) VALUES (?, ?, ?, ?, ?)',
+    [descripcion, montoObjetivo, fechaObjetivo, aporteFijo, aporteAutomatico]
   );
 };
 
-export const editarMeta = (id, descripcion, montoObjetivo, fechaObjetivo) => {
+export const editarMeta = (id, descripcion, montoObjetivo, fechaObjetivo, aporteFijo = 0, aporteAutomatico = 0) => {
   return db.runSync(
-    'UPDATE meta_ahorro SET descripcion = ?, monto_objetivo = ?, fecha_objetivo = ? WHERE id = ?',
-    [descripcion, montoObjetivo, fechaObjetivo, id]
+    'UPDATE meta_ahorro SET descripcion = ?, monto_objetivo = ?, fecha_objetivo = ?, aporte_fijo = ?, aporte_automatico = ? WHERE id = ?',
+    [descripcion, montoObjetivo, fechaObjetivo, aporteFijo, aporteAutomatico, id]
   );
 };
 
@@ -239,7 +245,7 @@ export const obtenerMovimientosMeta = (metaId) => {
 
 // ─── RESUMEN MENSUAL ─────────────────────────────────────
 export const obtenerResumenMensual = (mes, anio) => {
-  const sueldoBase      = parseFloat(getConfig('sueldo_base', '0'));
+  const sueldoBase = getSueldo(mes, anio);
   const ingresosExtra   = db.getFirstSync(
     'SELECT COALESCE(SUM(monto), 0) as total FROM ingresos_extra WHERE mes = ? AND anio = ?',
     [mes, anio]
@@ -307,4 +313,61 @@ export const obtenerGastosPorCategoria = (mes, anio) => {
   fijos.forEach(f    => { mapa[f.categoria] = (mapa[f.categoria] || 0) + f.total; });
   variables.forEach(v => { mapa[v.categoria] = (mapa[v.categoria] || 0) + v.total; });
   return Object.entries(mapa).map(([categoria, total]) => ({ categoria, total }));
+};
+
+// ─── SUELDOS POR MES ─────────────────────────────────────
+export const setSueldo = (monto, mes, anio) => {
+  return db.runSync(
+    'INSERT OR REPLACE INTO sueldos (monto, mes, anio) VALUES (?, ?, ?)',
+    [monto, mes, anio]
+  );
+};
+
+export const getSueldo = (mes, anio) => {
+  const exacto = db.getFirstSync(
+    'SELECT monto FROM sueldos WHERE mes = ? AND anio = ?',
+    [mes, anio]
+  );
+  if (exacto) return exacto.monto;
+
+  const anterior = db.getFirstSync(
+    `SELECT monto FROM sueldos 
+     WHERE (anio < ?) OR (anio = ? AND mes < ?)
+     ORDER BY anio DESC, mes DESC LIMIT 1`,
+    [anio, anio, mes]
+  );
+
+  const monto = anterior ? anterior.monto : 0;
+
+  db.runSync(
+    'INSERT OR IGNORE INTO sueldos (monto, mes, anio) VALUES (?, ?, ?)',
+    [monto, mes, anio]
+  );
+
+  return monto;
+};
+
+export const registrarAporteFijoMeta = (meta, mes, anio) => {
+  if (!meta.aporte_automatico || !meta.aporte_fijo || meta.aporte_fijo <= 0) return;
+  
+  // Verificar si ya se registró el aporte de este mes
+  const yaRegistrado = db.getFirstSync(
+    `SELECT id FROM meta_movimientos 
+     WHERE meta_id = ? AND tipo = 'aporte_auto' AND mes = ? AND anio = ?`,
+    [meta.id, mes, anio]
+  );
+  if (yaRegistrado) return;
+
+  const nuevoMonto = Math.min(
+    (meta.monto_actual || 0) + meta.aporte_fijo,
+    meta.monto_objetivo
+  );
+  db.runSync('UPDATE meta_ahorro SET monto_actual = ? WHERE id = ?', [nuevoMonto, meta.id]);
+  db.runSync(
+    'INSERT INTO meta_movimientos (meta_id, tipo, monto, descripcion, mes, anio) VALUES (?, ?, ?, ?, ?, ?)',
+    [meta.id, 'aporte_auto', meta.aporte_fijo, 'Aporte automático', mes, anio]
+  );
+  agregarGastoVariable(
+    `Ahorro auto: ${meta.descripcion}`, meta.aporte_fijo, 'Ahorro', mes, anio, 1
+  );
 };

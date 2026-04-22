@@ -2,17 +2,19 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView,
-  TextInput, Modal, Animated, RefreshControl, Alert
+  TextInput, Modal, Animated, RefreshControl, Alert, TouchableOpacity
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   obtenerMeta, crearMeta, editarMeta, actualizarMontoMeta, eliminarMeta,
   obtenerResumenMensual, agregarGastoVariable, eliminarGastoVariable,
-  agregarMovimientoMeta, obtenerMovimientosMeta
+  agregarMovimientoMeta, obtenerMovimientosMeta, registrarAporteFijoMeta,
+  obtenerGastosVariables
 } from '../db/database';
 import { colors, typography, spacing, borderRadius, fonts } from '../theme/phantomUI';
 import PhantomButton from '../components/PhantomButton';
-import { TouchableOpacity } from 'react-native';
+import MoneyInput from '../components/MoneyInput';
+import KeyboardModal from '../components/KeyboardModal';
 
 const formatCLP = (amount) => {
   return new Intl.NumberFormat('es-CL', {
@@ -64,23 +66,26 @@ export default function MetaScreen() {
   const [refreshing,   setRefreshing]   = useState(false);
   const [saldoMensual, setSaldoMensual] = useState(0);
 
-  // Modales
-  const [modalNueva,    setModalNueva]    = useState(false);
-  const [modalEditar,   setModalEditar]   = useState(false);
-  const [modalAbonar,   setModalAbonar]   = useState(false);
-  const [modalRetirar,  setModalRetirar]  = useState(false);
-  const [modalHistorial,setModalHistorial]= useState(false);
+  const [modalNueva,     setModalNueva]     = useState(false);
+  const [modalEditar,    setModalEditar]    = useState(false);
+  const [modalAbonar,    setModalAbonar]    = useState(false);
+  const [modalRetirar,   setModalRetirar]   = useState(false);
+  const [modalHistorial, setModalHistorial] = useState(false);
 
-  // Campos
-  const [desc,        setDesc]        = useState('');
-  const [montoObj,    setMontoObj]    = useState('');
-  const [fechaObj,    setFechaObj]    = useState('');
-  const [montoMov,    setMontoMov]    = useState('');
+  const [desc,             setDesc]             = useState('');
+  const [montoObj,         setMontoObj]         = useState(0);
+  const [fechaObj,         setFechaObj]         = useState('');
+  const [montoMov,         setMontoMov]         = useState(0);
+  const [aporteFijo,       setAporteFijo]       = useState(0);
+  const [aporteAutomatico, setAporteAutomatico] = useState(false);
 
   const cargarDatos = useCallback(() => {
     const m = obtenerMeta();
     setMeta(m);
-    if (m) setMovimientos(obtenerMovimientosMeta(m.id));
+    if (m) {
+      setMovimientos(obtenerMovimientosMeta(m.id));
+      registrarAporteFijoMeta(m, now.getMonth() + 1, now.getFullYear());
+    }
     const resumen = obtenerResumenMensual(now.getMonth() + 1, now.getFullYear());
     setSaldoMensual(resumen.saldoRestante > 0 ? resumen.saldoRestante : 0);
   }, []);
@@ -88,7 +93,6 @@ export default function MetaScreen() {
   useFocusEffect(useCallback(() => { cargarDatos(); }, [cargarDatos]));
   const onRefresh = () => { setRefreshing(true); cargarDatos(); setRefreshing(false); };
 
-  // ── Proyección ──
   const calcularProyeccion = (meta, saldoMensual) => {
     if (!meta) return null;
     const faltante   = meta.monto_objetivo - meta.monto_actual;
@@ -96,8 +100,10 @@ export default function MetaScreen() {
     const completado = faltante <= 0;
     let mesesRestantes = null, fechaEstimada = null, ahorroPorMes = null, estadoFecha = null;
 
-    if (!completado && saldoMensual > 0) {
-      mesesRestantes = Math.ceil(faltante / saldoMensual);
+    const aporteRef = meta.aporte_fijo > 0 ? meta.aporte_fijo : saldoMensual;
+
+    if (!completado && aporteRef > 0) {
+      mesesRestantes = Math.ceil(faltante / aporteRef);
       const hoy      = new Date();
       fechaEstimada  = new Date(hoy.setMonth(hoy.getMonth() + mesesRestantes));
     }
@@ -116,69 +122,57 @@ export default function MetaScreen() {
     return { faltante, porcentaje, completado, mesesRestantes, fechaEstimada, ahorroPorMes, estadoFecha };
   };
 
-  const proyeccion = meta ? calcularProyeccion(meta, saldoMensual) : null;
+  const proyeccion    = meta ? calcularProyeccion(meta, saldoMensual) : null;
+  const progressColor = proyeccion?.completado ? colors.income
+    : (proyeccion?.porcentaje || 0) > 60 ? colors.accent : colors.primary;
 
-  // ── Crear meta ──
   const handleCrearMeta = () => {
-    if (!desc.trim() || !montoObj.trim()) { Alert.alert('Error', 'Completa los campos obligatorios'); return; }
-    const monto = parseFloat(montoObj.replace(/\./g, '').replace(',', '.'));
-    if (isNaN(monto) || monto <= 0) { Alert.alert('Error', 'Monto inválido'); return; }
-    crearMeta(desc.trim(), monto, fechaObj.trim() || null);
-    setDesc(''); setMontoObj(''); setFechaObj('');
+    if (!desc.trim() || !montoObj) { Alert.alert('Error', 'Completa los campos obligatorios'); return; }
+    if (isNaN(montoObj) || montoObj <= 0) { Alert.alert('Error', 'Monto inválido'); return; }
+    crearMeta(desc.trim(), montoObj, fechaObj.trim() || null, aporteFijo || 0, aporteAutomatico ? 1 : 0);
+    setDesc(''); setMontoObj(0); setFechaObj(''); setAporteFijo(0); setAporteAutomatico(false);
     setModalNueva(false);
     cargarDatos();
   };
 
-  // ── Editar meta ──
   const abrirEditar = () => {
     setDesc(meta.descripcion);
-    setMontoObj(String(meta.monto_objetivo));
+    setMontoObj(meta.monto_objetivo);
     setFechaObj(meta.fecha_objetivo || '');
+    setAporteFijo(meta.aporte_fijo || 0);
+    setAporteAutomatico(meta.aporte_automatico === 1);
     setModalEditar(true);
   };
 
   const handleEditarMeta = () => {
-    if (!desc.trim() || !montoObj.trim()) { Alert.alert('Error', 'Completa los campos'); return; }
-    const monto = parseFloat(montoObj.replace(/\./g, '').replace(',', '.'));
-    if (isNaN(monto) || monto <= 0) { Alert.alert('Error', 'Monto inválido'); return; }
-    editarMeta(meta.id, desc.trim(), monto, fechaObj.trim() || null);
+    if (!desc.trim() || !montoObj) { Alert.alert('Error', 'Completa los campos'); return; }
+    if (isNaN(montoObj) || montoObj <= 0) { Alert.alert('Error', 'Monto inválido'); return; }
+    editarMeta(meta.id, desc.trim(), montoObj, fechaObj.trim() || null, aporteFijo || 0, aporteAutomatico ? 1 : 0);
     setModalEditar(false);
     cargarDatos();
   };
 
-  // ── Abonar ──
   const handleAbonar = () => {
-    const monto = parseFloat(montoMov.replace(/\./g, '').replace(',', '.'));
-    if (isNaN(monto) || monto <= 0) { Alert.alert('Error', 'Monto inválido'); return; }
-    const nuevoMonto = Math.min((meta.monto_actual || 0) + monto, meta.monto_objetivo);
+    if (isNaN(montoMov) || montoMov <= 0) { Alert.alert('Error', 'Monto inválido'); return; }
+    const nuevoMonto = Math.min((meta.monto_actual || 0) + montoMov, meta.monto_objetivo);
     actualizarMontoMeta(meta.id, nuevoMonto);
-    // Registrar como gasto variable del mes
-    agregarGastoVariable(
-      `Ahorro: ${meta.descripcion}`, monto, 'Ahorro',
-      now.getMonth() + 1, now.getFullYear(), 1
-    );
-    // Registrar movimiento
-    agregarMovimientoMeta(meta.id, 'deposito', monto, '', now.getMonth() + 1, now.getFullYear());
-    setMontoMov('');
+    agregarGastoVariable(`Ahorro: ${meta.descripcion}`, montoMov, 'Ahorro', now.getMonth() + 1, now.getFullYear(), 1);
+    agregarMovimientoMeta(meta.id, 'deposito', montoMov, '', now.getMonth() + 1, now.getFullYear());
+    setMontoMov(0);
     setModalAbonar(false);
     cargarDatos();
   };
 
-  // ── Retirar ──
   const handleRetirar = () => {
-    const monto = parseFloat(montoMov.replace(/\./g, '').replace(',', '.'));
-    if (isNaN(monto) || monto <= 0) { Alert.alert('Error', 'Monto inválido'); return; }
-    if (monto > meta.monto_actual) { Alert.alert('Error', 'No puedes retirar más de lo ahorrado'); return; }
-    const nuevoMonto = meta.monto_actual - monto;
-    actualizarMontoMeta(meta.id, nuevoMonto);
-    // Eliminar el gasto variable de ahorro más reciente del mes por ese monto
-    const gastosAhorro = require('../db/database').obtenerGastosVariables(now.getMonth() + 1, now.getFullYear())
+    if (isNaN(montoMov) || montoMov <= 0) { Alert.alert('Error', 'Monto inválido'); return; }
+    if (montoMov > meta.monto_actual) { Alert.alert('Error', 'No puedes retirar más de lo ahorrado'); return; }
+    actualizarMontoMeta(meta.id, meta.monto_actual - montoMov);
+    const gastosAhorro = obtenerGastosVariables(now.getMonth() + 1, now.getFullYear())
       .filter(g => g.es_ahorro === 1)
       .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     if (gastosAhorro.length > 0) eliminarGastoVariable(gastosAhorro[0].id);
-    // Registrar movimiento
-    agregarMovimientoMeta(meta.id, 'retiro', monto, '', now.getMonth() + 1, now.getFullYear());
-    setMontoMov('');
+    agregarMovimientoMeta(meta.id, 'retiro', montoMov, '', now.getMonth() + 1, now.getFullYear());
+    setMontoMov(0);
     setModalRetirar(false);
     cargarDatos();
   };
@@ -190,16 +184,12 @@ export default function MetaScreen() {
     ]);
   };
 
-  const progressColor = proyeccion?.completado ? colors.income
-    : (proyeccion?.porcentaje || 0) > 60 ? colors.accent : colors.primary;
-
   return (
     <View style={styles.container}>
       <ScrollView
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}
       >
-        {/* HEADER */}
         <AnimatedCard delay={0}>
           <View style={styles.header}>
             <View style={styles.headerTopRow}>
@@ -229,37 +219,38 @@ export default function MetaScreen() {
           </AnimatedCard>
         ) : (
           <>
-            {/* TARJETA PRINCIPAL */}
             <AnimatedCard delay={80}>
               <View style={[styles.metaCard, proyeccion?.completado && styles.metaCardDone]}>
                 <View style={[styles.metaAccent, { backgroundColor: progressColor }]} />
                 <View style={styles.metaCornerTL} />
                 <View style={styles.metaCornerBR} />
-
                 <View style={styles.metaHeader}>
                   <Text style={styles.metaDesc}>{meta.descripcion}</Text>
                   {proyeccion?.completado && (
                     <Text style={[styles.metaEstado, { color: colors.income }]}>✓ LOGRADO</Text>
                   )}
                 </View>
-
                 {meta.fecha_objetivo && (
                   <Text style={styles.metaFecha}>🗓 {formatFecha(meta.fecha_objetivo)}</Text>
                 )}
-
+                {meta.aporte_fijo > 0 && (
+                  <View style={styles.aporteInfo}>
+                    <Text style={styles.aporteInfoText}>
+                      {meta.aporte_automatico
+                        ? `◈ Aporte automático: ${formatCLP(meta.aporte_fijo)}/mes`
+                        : `◎ Aporte sugerido: ${formatCLP(meta.aporte_fijo)}/mes`}
+                    </Text>
+                  </View>
+                )}
                 <View style={styles.montosRow}>
                   <View style={styles.montoItem}>
                     <Text style={styles.montoLabel}>AHORRADO</Text>
-                    <Text style={[styles.montoValue, { color: progressColor }]}>
-                      {formatCLP(meta.monto_actual)}
-                    </Text>
+                    <Text style={[styles.montoValue, { color: progressColor }]}>{formatCLP(meta.monto_actual)}</Text>
                   </View>
                   <View style={styles.montoDivider} />
                   <View style={styles.montoItem}>
                     <Text style={styles.montoLabel}>OBJETIVO</Text>
-                    <Text style={[styles.montoValue, { color: colors.textPrimary }]}>
-                      {formatCLP(meta.monto_objetivo)}
-                    </Text>
+                    <Text style={[styles.montoValue, { color: colors.textPrimary }]}>{formatCLP(meta.monto_objetivo)}</Text>
                   </View>
                   <View style={styles.montoDivider} />
                   <View style={styles.montoItem}>
@@ -269,7 +260,6 @@ export default function MetaScreen() {
                     </Text>
                   </View>
                 </View>
-
                 <MetaProgressBar porcentaje={proyeccion?.porcentaje || 0} color={progressColor} />
                 <View style={styles.progresoRow}>
                   <Text style={styles.progresoText}>PROGRESO</Text>
@@ -277,8 +267,6 @@ export default function MetaScreen() {
                     {(proyeccion?.porcentaje || 0).toFixed(1)}%
                   </Text>
                 </View>
-
-                {/* Acciones */}
                 {!proyeccion?.completado && (
                   <View style={styles.accionesRow}>
                     <PhantomButton style={styles.abonarBtn} onPress={() => setModalAbonar(true)}>
@@ -289,7 +277,6 @@ export default function MetaScreen() {
                     </PhantomButton>
                   </View>
                 )}
-
                 <View style={styles.accionesRow}>
                   <PhantomButton style={styles.editBtn} onPress={abrirEditar}>
                     <Text style={styles.editBtnText}>✎ EDITAR</Text>
@@ -304,7 +291,6 @@ export default function MetaScreen() {
               </View>
             </AnimatedCard>
 
-            {/* PROYECCIÓN */}
             {!proyeccion?.completado && (
               <>
                 <AnimatedCard delay={240}>
@@ -314,23 +300,25 @@ export default function MetaScreen() {
                     <View style={styles.sectionLine} />
                   </View>
                 </AnimatedCard>
-
                 <AnimatedCard delay={300}>
                   <View style={styles.proyeccionCard}>
                     <View style={styles.proyeccionCorner} />
-
                     <View style={styles.proyeccionRow}>
                       <Text style={styles.proyeccionLabel}>SALDO MENSUAL DISPONIBLE</Text>
-                      <Text style={[styles.proyeccionValue, { color: colors.income }]}>
-                        {formatCLP(saldoMensual)}
-                      </Text>
+                      <Text style={[styles.proyeccionValue, { color: colors.income }]}>{formatCLP(saldoMensual)}</Text>
                     </View>
-
+                    {meta.aporte_fijo > 0 && (
+                      <View style={styles.proyeccionRow}>
+                        <Text style={styles.proyeccionLabel}>APORTE MENSUAL CONFIGURADO</Text>
+                        <Text style={[styles.proyeccionValue, { color: colors.accent }]}>{formatCLP(meta.aporte_fijo)}</Text>
+                      </View>
+                    )}
                     <View style={styles.proyeccionDivider} />
-
                     {proyeccion?.mesesRestantes !== null && (
                       <View style={styles.proyeccionRow}>
-                        <Text style={styles.proyeccionLabel}>AHORRANDO TODO EL SALDO</Text>
+                        <Text style={styles.proyeccionLabel}>
+                          {meta.aporte_fijo > 0 ? 'CON APORTE CONFIGURADO' : 'AHORRANDO TODO EL SALDO'}
+                        </Text>
                         <View style={styles.proyeccionRight}>
                           <Text style={[styles.proyeccionValue, { color: colors.accent }]}>
                             {proyeccion.mesesRestantes} {proyeccion.mesesRestantes === 1 ? 'MES' : 'MESES'}
@@ -343,32 +331,24 @@ export default function MetaScreen() {
                         </View>
                       </View>
                     )}
-
                     {saldoMensual === 0 && (
                       <View style={[styles.alertaCard, { borderColor: colors.expense + '44', backgroundColor: colors.expense + '11' }]}>
-                        <Text style={[styles.alertaText, { color: colors.expense }]}>
-                          ⚠ Sin saldo disponible este mes para ahorrar
-                        </Text>
+                        <Text style={[styles.alertaText, { color: colors.expense }]}>⚠ Sin saldo disponible este mes para ahorrar</Text>
                       </View>
                     )}
-
                     {meta.fecha_objetivo && (
                       <>
                         <View style={styles.proyeccionDivider} />
                         <View style={styles.proyeccionRow}>
                           <Text style={styles.proyeccionLabel}>FECHA OBJETIVO</Text>
-                          <Text style={[styles.proyeccionValue, { color: colors.credit }]}>
-                            {formatFecha(meta.fecha_objetivo)}
-                          </Text>
+                          <Text style={[styles.proyeccionValue, { color: colors.credit }]}>{formatFecha(meta.fecha_objetivo)}</Text>
                         </View>
                         {proyeccion?.ahorroPorMes && (
                           <View style={styles.proyeccionRow}>
                             <Text style={styles.proyeccionLabel}>DEBES AHORRAR POR MES</Text>
                             <Text style={[styles.proyeccionValue, {
                               color: proyeccion.estadoFecha === 'ok' ? colors.income : colors.expense
-                            }]}>
-                              {formatCLP(proyeccion.ahorroPorMes)}
-                            </Text>
+                            }]}>{formatCLP(proyeccion.ahorroPorMes)}</Text>
                           </View>
                         )}
                         {proyeccion?.estadoFecha === 'ok' && (
@@ -411,7 +391,6 @@ export default function MetaScreen() {
             )}
           </>
         )}
-
         <View style={{ height: 100 }} />
       </ScrollView>
 
@@ -422,128 +401,136 @@ export default function MetaScreen() {
       )}
 
       {/* MODAL NUEVA META */}
-      <Modal visible={modalNueva} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalCornerTL} />
-            <View style={styles.modalCornerBR} />
-            <Text style={styles.modalTitle}>◈ NUEVA META</Text>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>¿QUÉ QUIERES COMPRAR?</Text>
-              <TextInput style={styles.input} placeholder="Ej: MacBook, Viaje, Auto..." placeholderTextColor={colors.textMuted} value={desc} onChangeText={setDesc} />
-            </View>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>PRECIO OBJETIVO (CLP)</Text>
-              <TextInput style={styles.input} placeholder="Ej: 800000" placeholderTextColor={colors.textMuted} value={montoObj} onChangeText={setMontoObj} keyboardType="numeric" />
-            </View>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>FECHA LÍMITE (OPCIONAL)</Text>
-              <TextInput style={styles.input} placeholder="Ej: 2025-12-31" placeholderTextColor={colors.textMuted} value={fechaObj} onChangeText={setFechaObj} />
-              <Text style={styles.inputHint}>Formato: AAAA-MM-DD</Text>
-            </View>
-            <View style={styles.modalButtons}>
-              <PhantomButton style={styles.cancelBtn} onPress={() => { setModalNueva(false); setDesc(''); setMontoObj(''); setFechaObj(''); }}>
-                <Text style={styles.cancelBtnText}>CANCELAR</Text>
-              </PhantomButton>
-              <PhantomButton style={styles.confirmBtn} onPress={handleCrearMeta}>
-                <Text style={styles.confirmBtnText}>CREAR</Text>
-              </PhantomButton>
-            </View>
-          </View>
+      <KeyboardModal visible={modalNueva} onClose={() => { setModalNueva(false); setDesc(''); setMontoObj(0); setFechaObj(''); setAporteFijo(0); setAporteAutomatico(false); }}>
+        <View style={styles.modalCornerTL} />
+        <View style={styles.modalCornerBR} />
+        <Text style={styles.modalTitle}>◈ NUEVA META</Text>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>¿QUÉ QUIERES COMPRAR?</Text>
+          <TextInput style={styles.input} placeholder="Ej: MacBook, Viaje, Auto..." placeholderTextColor={colors.textMuted} value={desc} onChangeText={setDesc} />
         </View>
-      </Modal>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>PRECIO OBJETIVO (CLP)</Text>
+          <MoneyInput onChangeValue={(val) => setMontoObj(val)} placeholder="Ej: 800.000" />
+        </View>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>FECHA LÍMITE (OPCIONAL)</Text>
+          <TextInput style={styles.input} placeholder="Ej: 2025-12-31" placeholderTextColor={colors.textMuted} value={fechaObj} onChangeText={setFechaObj} />
+          <Text style={styles.inputHint}>Formato: AAAA-MM-DD</Text>
+        </View>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>APORTE MENSUAL (OPCIONAL)</Text>
+          <MoneyInput onChangeValue={(val) => setAporteFijo(val)} placeholder="Ej: 50.000" />
+        </View>
+        <PhantomButton
+          style={[styles.toggleBtn, aporteAutomatico && styles.toggleBtnActive]}
+          onPress={() => setAporteAutomatico(!aporteAutomatico)}
+        >
+          <Text style={[styles.toggleBtnText, aporteAutomatico && styles.toggleBtnTextActive]}>
+            {aporteAutomatico ? '◈ APORTE AUTOMÁTICO ACTIVADO' : '◎ ACTIVAR APORTE AUTOMÁTICO'}
+          </Text>
+        </PhantomButton>
+        <View style={styles.modalButtons}>
+          <PhantomButton style={styles.cancelBtn} onPress={() => { setModalNueva(false); setDesc(''); setMontoObj(0); setFechaObj(''); setAporteFijo(0); setAporteAutomatico(false); }}>
+            <Text style={styles.cancelBtnText}>CANCELAR</Text>
+          </PhantomButton>
+          <PhantomButton style={styles.confirmBtn} onPress={handleCrearMeta}>
+            <Text style={styles.confirmBtnText}>CREAR</Text>
+          </PhantomButton>
+        </View>
+      </KeyboardModal>
 
       {/* MODAL EDITAR META */}
-      <Modal visible={modalEditar} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalCornerTL} />
-            <View style={styles.modalCornerBR} />
-            <Text style={styles.modalTitle}>◈ EDITAR META</Text>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>NOMBRE</Text>
-              <TextInput style={styles.input} placeholder="Ej: MacBook..." placeholderTextColor={colors.textMuted} value={desc} onChangeText={setDesc} />
-            </View>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>PRECIO OBJETIVO (CLP)</Text>
-              <TextInput style={styles.input} placeholder="Ej: 800000" placeholderTextColor={colors.textMuted} value={montoObj} onChangeText={setMontoObj} keyboardType="numeric" />
-            </View>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>FECHA LÍMITE (OPCIONAL)</Text>
-              <TextInput style={styles.input} placeholder="Ej: 2025-12-31" placeholderTextColor={colors.textMuted} value={fechaObj} onChangeText={setFechaObj} />
-              <Text style={styles.inputHint}>Formato: AAAA-MM-DD</Text>
-            </View>
-            <View style={styles.modalButtons}>
-              <PhantomButton style={styles.cancelBtn} onPress={() => setModalEditar(false)}>
-                <Text style={styles.cancelBtnText}>CANCELAR</Text>
-              </PhantomButton>
-              <PhantomButton style={styles.confirmBtn} onPress={handleEditarMeta}>
-                <Text style={styles.confirmBtnText}>GUARDAR</Text>
-              </PhantomButton>
-            </View>
-          </View>
+      <KeyboardModal visible={modalEditar} onClose={() => setModalEditar(false)}>
+        <View style={styles.modalCornerTL} />
+        <View style={styles.modalCornerBR} />
+        <Text style={styles.modalTitle}>◈ EDITAR META</Text>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>NOMBRE</Text>
+          <TextInput style={styles.input} placeholder="Ej: MacBook..." placeholderTextColor={colors.textMuted} value={desc} onChangeText={setDesc} />
         </View>
-      </Modal>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>PRECIO OBJETIVO (CLP)</Text>
+          <MoneyInput onChangeValue={(val) => setMontoObj(val)} placeholder="Ej: 800.000" />
+        </View>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>FECHA LÍMITE (OPCIONAL)</Text>
+          <TextInput style={styles.input} placeholder="Ej: 2025-12-31" placeholderTextColor={colors.textMuted} value={fechaObj} onChangeText={setFechaObj} />
+          <Text style={styles.inputHint}>Formato: AAAA-MM-DD</Text>
+        </View>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>APORTE MENSUAL (OPCIONAL)</Text>
+          <MoneyInput onChangeValue={(val) => setAporteFijo(val)} placeholder="Ej: 50.000" />
+        </View>
+        <PhantomButton
+          style={[styles.toggleBtn, aporteAutomatico && styles.toggleBtnActive]}
+          onPress={() => setAporteAutomatico(!aporteAutomatico)}
+        >
+          <Text style={[styles.toggleBtnText, aporteAutomatico && styles.toggleBtnTextActive]}>
+            {aporteAutomatico ? '◈ APORTE AUTOMÁTICO ACTIVADO' : '◎ ACTIVAR APORTE AUTOMÁTICO'}
+          </Text>
+        </PhantomButton>
+        <View style={styles.modalButtons}>
+          <PhantomButton style={styles.cancelBtn} onPress={() => setModalEditar(false)}>
+            <Text style={styles.cancelBtnText}>CANCELAR</Text>
+          </PhantomButton>
+          <PhantomButton style={styles.confirmBtn} onPress={handleEditarMeta}>
+            <Text style={styles.confirmBtnText}>GUARDAR</Text>
+          </PhantomButton>
+        </View>
+      </KeyboardModal>
 
       {/* MODAL ABONAR */}
-      <Modal visible={modalAbonar} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalCornerTL} />
-            <View style={styles.modalCornerBR} />
-            <Text style={styles.modalTitle}>◈ REGISTRAR AHORRO</Text>
-            <Text style={styles.modalSubtitle}>Se descontará de tu saldo del mes actual</Text>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>MONTO A AHORRAR (CLP)</Text>
-              <TextInput style={styles.input} placeholder="Ej: 50000" placeholderTextColor={colors.textMuted} value={montoMov} onChangeText={setMontoMov} keyboardType="numeric" autoFocus />
-            </View>
-            {saldoMensual > 0 && (
-              <View style={styles.sugerenciaCard}>
-                <Text style={styles.sugerenciaLabel}>SALDO DISPONIBLE ESTE MES</Text>
-                <Text style={styles.sugerenciaValue}>{formatCLP(saldoMensual)}</Text>
-              </View>
-            )}
-            <View style={styles.modalButtons}>
-              <PhantomButton style={styles.cancelBtn} onPress={() => { setModalAbonar(false); setMontoMov(''); }}>
-                <Text style={styles.cancelBtnText}>CANCELAR</Text>
-              </PhantomButton>
-              <PhantomButton style={styles.confirmBtn} onPress={handleAbonar}>
-                <Text style={styles.confirmBtnText}>CONFIRMAR</Text>
-              </PhantomButton>
-            </View>
-          </View>
+      <KeyboardModal visible={modalAbonar} onClose={() => { setModalAbonar(false); setMontoMov(0); }}>
+        <View style={styles.modalCornerTL} />
+        <View style={styles.modalCornerBR} />
+        <Text style={styles.modalTitle}>◈ REGISTRAR AHORRO</Text>
+        <Text style={styles.modalSubtitle}>Se descontará de tu saldo del mes actual</Text>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>MONTO A AHORRAR (CLP)</Text>
+          <MoneyInput onChangeValue={(val) => setMontoMov(val)} placeholder="Ej: 50.000" />
         </View>
-      </Modal>
+        {saldoMensual > 0 && (
+          <View style={styles.sugerenciaCard}>
+            <Text style={styles.sugerenciaLabel}>SALDO DISPONIBLE ESTE MES</Text>
+            <Text style={styles.sugerenciaValue}>{formatCLP(saldoMensual)}</Text>
+          </View>
+        )}
+        <View style={styles.modalButtons}>
+          <PhantomButton style={styles.cancelBtn} onPress={() => { setModalAbonar(false); setMontoMov(0); }}>
+            <Text style={styles.cancelBtnText}>CANCELAR</Text>
+          </PhantomButton>
+          <PhantomButton style={styles.confirmBtn} onPress={handleAbonar}>
+            <Text style={styles.confirmBtnText}>CONFIRMAR</Text>
+          </PhantomButton>
+        </View>
+      </KeyboardModal>
 
       {/* MODAL RETIRAR */}
-      <Modal visible={modalRetirar} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalCornerTL} />
-            <View style={styles.modalCornerBR} />
-            <Text style={styles.modalTitle}>◈ RETIRAR AHORRO</Text>
-            <Text style={styles.modalSubtitle}>El monto volverá a tu saldo disponible</Text>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>MONTO A RETIRAR (CLP)</Text>
-              <TextInput style={styles.input} placeholder="Ej: 20000" placeholderTextColor={colors.textMuted} value={montoMov} onChangeText={setMontoMov} keyboardType="numeric" autoFocus />
-            </View>
-            {meta && (
-              <View style={[styles.sugerenciaCard, { borderColor: colors.expense + '44', backgroundColor: colors.expense + '11' }]}>
-                <Text style={[styles.sugerenciaLabel, { color: colors.expense }]}>AHORRADO ACTUALMENTE</Text>
-                <Text style={[styles.sugerenciaValue, { color: colors.expense }]}>{formatCLP(meta.monto_actual)}</Text>
-              </View>
-            )}
-            <View style={styles.modalButtons}>
-              <PhantomButton style={styles.cancelBtn} onPress={() => { setModalRetirar(false); setMontoMov(''); }}>
-                <Text style={styles.cancelBtnText}>CANCELAR</Text>
-              </PhantomButton>
-              <PhantomButton style={[styles.confirmBtn, { backgroundColor: colors.expense }]} onPress={handleRetirar}>
-                <Text style={styles.confirmBtnText}>RETIRAR</Text>
-              </PhantomButton>
-            </View>
-          </View>
+      <KeyboardModal visible={modalRetirar} onClose={() => { setModalRetirar(false); setMontoMov(0); }}>
+        <View style={styles.modalCornerTL} />
+        <View style={styles.modalCornerBR} />
+        <Text style={styles.modalTitle}>◈ RETIRAR AHORRO</Text>
+        <Text style={styles.modalSubtitle}>El monto volverá a tu saldo disponible</Text>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>MONTO A RETIRAR (CLP)</Text>
+          <MoneyInput onChangeValue={(val) => setMontoMov(val)} placeholder="Ej: 20.000" />
         </View>
-      </Modal>
+        {meta && (
+          <View style={[styles.sugerenciaCard, { borderColor: colors.expense + '44', backgroundColor: colors.expense + '11' }]}>
+            <Text style={[styles.sugerenciaLabel, { color: colors.expense }]}>AHORRADO ACTUALMENTE</Text>
+            <Text style={[styles.sugerenciaValue, { color: colors.expense }]}>{formatCLP(meta.monto_actual)}</Text>
+          </View>
+        )}
+        <View style={styles.modalButtons}>
+          <PhantomButton style={styles.cancelBtn} onPress={() => { setModalRetirar(false); setMontoMov(0); }}>
+            <Text style={styles.cancelBtnText}>CANCELAR</Text>
+          </PhantomButton>
+          <PhantomButton style={[styles.confirmBtn, { backgroundColor: colors.expense }]} onPress={handleRetirar}>
+            <Text style={styles.confirmBtnText}>RETIRAR</Text>
+          </PhantomButton>
+        </View>
+      </KeyboardModal>
 
       {/* MODAL HISTORIAL */}
       <Modal visible={modalHistorial} transparent animationType="slide">
@@ -560,32 +547,32 @@ export default function MetaScreen() {
               ) : (
                 movimientos.map((mov, i) => (
                   <View key={mov.id} style={[styles.movRow, i < movimientos.length - 1 && styles.movRowBorder]}>
-                    <View style={[styles.movTipo, { backgroundColor: mov.tipo === 'deposito' ? colors.income + '22' : colors.expense + '22' }]}>
-                      <Text style={{ color: mov.tipo === 'deposito' ? colors.income : colors.expense, fontSize: 16 }}>
-                        {mov.tipo === 'deposito' ? '↑' : '↓'}
+                    <View style={[styles.movTipo, { backgroundColor: mov.tipo === 'retiro' ? colors.expense + '22' : colors.income + '22' }]}>
+                      <Text style={{ color: mov.tipo === 'retiro' ? colors.expense : colors.income, fontSize: 16 }}>
+                        {mov.tipo === 'retiro' ? '↓' : mov.tipo === 'aporte_auto' ? '◈' : '↑'}
                       </Text>
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.movDesc}>
-                        {mov.tipo === 'deposito' ? 'Depósito' : 'Retiro'}
+                        {mov.tipo === 'deposito' ? 'Depósito' : mov.tipo === 'aporte_auto' ? 'Aporte automático' : 'Retiro'}
                       </Text>
                       <Text style={styles.movFecha}>
                         {new Date(mov.created_at).toLocaleDateString('es-CL', { day: 'numeric', month: 'short', year: 'numeric' })}
                       </Text>
                     </View>
-                    <Text style={[styles.movMonto, { color: mov.tipo === 'deposito' ? colors.income : colors.expense }]}>
-                      {mov.tipo === 'deposito' ? '+' : '-'}{formatCLP(mov.monto)}
+                    <Text style={[styles.movMonto, { color: mov.tipo === 'retiro' ? colors.expense : colors.income }]}>
+                      {mov.tipo === 'retiro' ? '-' : '+'}{formatCLP(mov.monto)}
                     </Text>
                   </View>
                 ))
               )}
             </ScrollView>
-            <TouchableOpacity 
-  style={[styles.confirmBtn, { flex: 0, marginTop: spacing.sm }]} 
-  onPress={() => setModalHistorial(false)}
->
-  <Text style={styles.confirmBtnText}>CERRAR</Text>
-</TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.confirmBtn, { flex: 0, marginTop: spacing.sm }]}
+              onPress={() => setModalHistorial(false)}
+            >
+              <Text style={styles.confirmBtnText}>CERRAR</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -613,15 +600,17 @@ const styles = StyleSheet.create({
   newMetaBtn:     { backgroundColor: colors.accent + '22', borderRadius: 4, borderWidth: 1, borderColor: colors.accent, paddingHorizontal: spacing.xl, paddingVertical: spacing.sm, marginTop: spacing.xs },
   newMetaBtnText: { color: colors.accent, fontSize: typography.sm, fontFamily: fonts.bold, letterSpacing: 2 },
 
-  metaCard:      { backgroundColor: colors.card, borderRadius: borderRadius.lg, padding: spacing.lg, borderWidth: 1, borderColor: colors.borderGlow, gap: spacing.md, overflow: 'hidden' },
-  metaCardDone:  { borderColor: colors.income + '66' },
-  metaAccent:    { position: 'absolute', top: 0, left: 0, right: 0, height: 2 },
-  metaCornerTL:  { position: 'absolute', top: 0, left: 0, width: 32, height: 32, borderTopWidth: 2, borderLeftWidth: 2, borderColor: colors.accent, borderTopLeftRadius: borderRadius.lg },
-  metaCornerBR:  { position: 'absolute', bottom: 0, right: 0, width: 32, height: 32, borderBottomWidth: 2, borderRightWidth: 2, borderColor: colors.accent, borderBottomRightRadius: borderRadius.lg },
-  metaHeader:    { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  metaDesc:      { color: colors.textPrimary, fontSize: typography.xl, fontFamily: fonts.bold, flex: 1 },
-  metaEstado:    { fontSize: typography.xs, fontFamily: fonts.bold, letterSpacing: 1 },
-  metaFecha:     { color: colors.textMuted, fontSize: typography.xs, fontFamily: fonts.medium },
+  metaCard:         { backgroundColor: colors.card, borderRadius: borderRadius.lg, padding: spacing.lg, borderWidth: 1, borderColor: colors.borderGlow, gap: spacing.md, overflow: 'hidden' },
+  metaCardDone:     { borderColor: colors.income + '66' },
+  metaAccent:       { position: 'absolute', top: 0, left: 0, right: 0, height: 2 },
+  metaCornerTL:     { position: 'absolute', top: 0, left: 0, width: 32, height: 32, borderTopWidth: 2, borderLeftWidth: 2, borderColor: colors.accent, borderTopLeftRadius: borderRadius.lg },
+  metaCornerBR:     { position: 'absolute', bottom: 0, right: 0, width: 32, height: 32, borderBottomWidth: 2, borderRightWidth: 2, borderColor: colors.accent, borderBottomRightRadius: borderRadius.lg },
+  metaHeader:       { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  metaDesc:         { color: colors.textPrimary, fontSize: typography.xl, fontFamily: fonts.bold, flex: 1 },
+  metaEstado:       { fontSize: typography.xs, fontFamily: fonts.bold, letterSpacing: 1 },
+  metaFecha:        { color: colors.textMuted, fontSize: typography.xs, fontFamily: fonts.medium },
+  aporteInfo:       { backgroundColor: colors.accent + '11', borderRadius: 4, borderWidth: 1, borderColor: colors.accent + '33', padding: spacing.sm },
+  aporteInfoText:   { color: colors.accent, fontSize: typography.xs, fontFamily: fonts.semibold, letterSpacing: 1 },
 
   montosRow:    { flexDirection: 'row', alignItems: 'center' },
   montoItem:    { flex: 1, alignItems: 'center', gap: 2 },
@@ -634,17 +623,22 @@ const styles = StyleSheet.create({
   progresoRow:  { flexDirection: 'row', justifyContent: 'space-between' },
   progresoText: { color: colors.textMuted, fontSize: typography.xs, fontFamily: fonts.bold, letterSpacing: 1 },
 
-  accionesRow:   { flexDirection: 'row', gap: spacing.sm },
-  abonarBtn:     { flex: 1, backgroundColor: colors.accent + '22', borderRadius: 4, borderWidth: 1, borderColor: colors.accent + '66', padding: spacing.sm, alignItems: 'center' },
-  abonarBtnText: { color: colors.accent, fontSize: typography.xs, fontFamily: fonts.bold, letterSpacing: 2 },
-  retirarBtn:    { flex: 1, backgroundColor: colors.expense + '22', borderRadius: 4, borderWidth: 1, borderColor: colors.expense + '66', padding: spacing.sm, alignItems: 'center' },
-  retirarBtnText:{ color: colors.expense, fontSize: typography.xs, fontFamily: fonts.bold, letterSpacing: 2 },
-  editBtn:       { flex: 1, backgroundColor: colors.primary + '22', borderRadius: 4, borderWidth: 1, borderColor: colors.primary + '44', padding: spacing.sm, alignItems: 'center' },
-  editBtnText:   { color: colors.primary, fontSize: typography.xs, fontFamily: fonts.bold, letterSpacing: 2 },
-  historialBtn:  { flex: 1, backgroundColor: colors.credit + '22', borderRadius: 4, borderWidth: 1, borderColor: colors.credit + '44', padding: spacing.sm, alignItems: 'center' },
+  accionesRow:      { flexDirection: 'row', gap: spacing.sm },
+  abonarBtn:        { flex: 1, backgroundColor: colors.accent + '22', borderRadius: 4, borderWidth: 1, borderColor: colors.accent + '66', padding: spacing.sm, alignItems: 'center' },
+  abonarBtnText:    { color: colors.accent, fontSize: typography.xs, fontFamily: fonts.bold, letterSpacing: 2 },
+  retirarBtn:       { flex: 1, backgroundColor: colors.expense + '22', borderRadius: 4, borderWidth: 1, borderColor: colors.expense + '66', padding: spacing.sm, alignItems: 'center' },
+  retirarBtnText:   { color: colors.expense, fontSize: typography.xs, fontFamily: fonts.bold, letterSpacing: 2 },
+  editBtn:          { flex: 1, backgroundColor: colors.primary + '22', borderRadius: 4, borderWidth: 1, borderColor: colors.primary + '44', padding: spacing.sm, alignItems: 'center' },
+  editBtnText:      { color: colors.primary, fontSize: typography.xs, fontFamily: fonts.bold, letterSpacing: 2 },
+  historialBtn:     { flex: 1, backgroundColor: colors.credit + '22', borderRadius: 4, borderWidth: 1, borderColor: colors.credit + '44', padding: spacing.sm, alignItems: 'center' },
   historialBtnText: { color: colors.credit, fontSize: typography.xs, fontFamily: fonts.bold, letterSpacing: 1 },
-  deleteBtn:     { backgroundColor: colors.expense + '11', borderRadius: 4, borderWidth: 1, borderColor: colors.expense + '33', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, alignItems: 'center' },
-  deleteBtnText: { color: colors.expense, fontSize: typography.xs, fontFamily: fonts.bold },
+  deleteBtn:        { backgroundColor: colors.expense + '11', borderRadius: 4, borderWidth: 1, borderColor: colors.expense + '33', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, alignItems: 'center' },
+  deleteBtnText:    { color: colors.expense, fontSize: typography.xs, fontFamily: fonts.bold },
+
+  toggleBtn:           { backgroundColor: colors.surfaceAlt, borderRadius: 4, borderWidth: 1, borderColor: colors.primary, padding: spacing.md, alignItems: 'center' },
+  toggleBtnActive:     { backgroundColor: colors.accent + '33', borderColor: colors.accent },
+  toggleBtnText:       { color: colors.textSecondary, fontSize: typography.xs, fontFamily: fonts.bold, letterSpacing: 2 },
+  toggleBtnTextActive: { color: colors.accent },
 
   sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   sectionLine:   { flex: 1, height: 1, backgroundColor: colors.border },

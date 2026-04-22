@@ -8,6 +8,8 @@ import { useFocusEffect } from '@react-navigation/native';
 import { agregarCredito, obtenerCreditos, pagarCuota, setCuotasPagadas, editarCredito, eliminarCredito } from '../db/database';
 import { colors, typography, spacing, borderRadius, fonts } from '../theme/phantomUI';
 import PhantomButton from '../components/PhantomButton';
+import MoneyInput from '../components/MoneyInput';
+import KeyboardModal from '../components/KeyboardModal';
 
 const formatCLP = (amount) => {
   return new Intl.NumberFormat('es-CL', {
@@ -82,10 +84,10 @@ export default function CreditosScreen() {
   };
 
   const handleAgregar = () => {
-    if (!desc.trim() || !montoTotal.trim() || !cuotasTotal.trim()) {
+    if (!desc.trim() || !montoTotal || !cuotasTotal.trim()) {
       Alert.alert('Error', 'Completa todos los campos'); return;
     }
-    const mt = parseFloat(montoTotal.replace(/\./g, '').replace(',', '.'));
+    const mt = parseFloat(montoTotal);
     const ct = parseInt(cuotasTotal);
     const dv = parseInt(diaVencimiento) || 1;
     if (isNaN(mt) || isNaN(ct) || ct <= 0) { Alert.alert('Error', 'Valores inválidos'); return; }
@@ -210,6 +212,15 @@ export default function CreditosScreen() {
             const completado      = cuotasRestantes === 0;
             const progressColor   = completado ? colors.income : porcentaje > 60 ? colors.accent : colors.credit;
 
+            // Calcular fecha estimada de término
+            const calcularFechaTermino = () => {
+              if (completado) return null;
+              const hoy      = new Date();
+              const fecha    = new Date(hoy.getFullYear(), hoy.getMonth() + cuotasRestantes, 1);
+              return fecha.toLocaleDateString('es-CL', { month: 'long', year: 'numeric' });
+            };
+            const fechaTermino = calcularFechaTermino();
+
             return (
               <AnimatedCard key={item.id} delay={220 + index * 80}>
                 <View style={[styles.creditoCard, completado && styles.creditoCardDone]}>
@@ -217,9 +228,16 @@ export default function CreditosScreen() {
 
                   <View style={styles.creditoHeader}>
                     <Text style={styles.creditoDesc}>{item.descripcion}</Text>
-                    <Text style={[styles.creditoEstado, { color: progressColor }]}>
-                      {completado ? '✓ PAGADO' : `DÍA ${item.dia_vencimiento}`}
-                    </Text>
+                    <View style={styles.creditoHeaderRight}>
+                      <Text style={[styles.creditoEstado, { color: progressColor }]}>
+                        {completado ? '✓ PAGADO' : `DÍA ${item.dia_vencimiento}`}
+                      </Text>
+                      {!completado && fechaTermino && (
+                        <Text style={styles.creditoFechaTermino}>
+                          Termina: {fechaTermino}
+                        </Text>
+                      )}
+                    </View>
                   </View>
 
                   <CreditProgressBar porcentaje={porcentaje} color={progressColor} />
@@ -287,102 +305,140 @@ export default function CreditosScreen() {
       </PhantomButton>
 
       {/* MODAL NUEVO CRÉDITO */}
-      <Modal visible={modalNuevo} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <ScrollView contentContainerStyle={styles.modalScroll}>
-            <View style={styles.modalCard}>
-              <View style={styles.modalCornerTL} />
-              <View style={styles.modalCornerBR} />
-              <Text style={styles.modalTitle}>◈ NUEVO CRÉDITO</Text>
+      <KeyboardModal visible={modalNuevo} onClose={() => {
+        setModalNuevo(false);
+        setDesc(''); setMontoTotal(''); setCuotasTotal(''); setDiaVencimiento('1');
+      }}>
+        <View style={styles.modalCornerTL} />
+        <View style={styles.modalCornerBR} />
+        <Text style={styles.modalTitle}>◈ NUEVO CRÉDITO</Text>
 
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>DESCRIPCIÓN</Text>
-                <TextInput style={styles.input} placeholder="Ej: Crédito automotriz..." placeholderTextColor={colors.textMuted} value={desc} onChangeText={setDesc} />
-              </View>
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>MONTO TOTAL (CLP)</Text>
-                <TextInput style={styles.input} placeholder="Ej: 5000000" placeholderTextColor={colors.textMuted} value={montoTotal} onChangeText={setMontoTotal} keyboardType="numeric" />
-              </View>
-              <View style={styles.inputRow}>
-                <View style={[styles.inputGroup, { flex: 1 }]}>
-                  <Text style={styles.inputLabel}>N° CUOTAS</Text>
-                  <TextInput style={styles.input} placeholder="Ej: 24" placeholderTextColor={colors.textMuted} value={cuotasTotal} onChangeText={setCuotasTotal} keyboardType="numeric" />
-                </View>
-                <View style={[styles.inputGroup, { flex: 1 }]}>
-                  <Text style={styles.inputLabel}>DÍA VENCIMIENTO</Text>
-                  <TextInput style={styles.input} placeholder="Ej: 15" placeholderTextColor={colors.textMuted} value={diaVencimiento} onChangeText={setDiaVencimiento} keyboardType="numeric" />
-                </View>
-              </View>
-
-              {cuotaPreview && (
-                <View style={styles.previewCard}>
-                  <Text style={styles.previewLabel}>◈ CUOTA MENSUAL CALCULADA</Text>
-                  <Text style={styles.previewValue}>{formatCLP(cuotaPreview)}</Text>
-                </View>
-              )}
-
-              <View style={styles.modalButtons}>
-                <PhantomButton style={styles.cancelBtn} onPress={() => {
-                  setModalNuevo(false);
-                  setDesc(''); setMontoTotal(''); setCuotasTotal(''); setDiaVencimiento('1');
-                }}>
-                  <Text style={styles.cancelBtnText}>CANCELAR</Text>
-                </PhantomButton>
-                <PhantomButton style={styles.confirmBtn} onPress={handleAgregar}>
-                  <Text style={styles.confirmBtnText}>CONFIRMAR</Text>
-                </PhantomButton>
-              </View>
-            </View>
-          </ScrollView>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>DESCRIPCIÓN</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Ej: Crédito automotriz..."
+            placeholderTextColor={colors.textMuted}
+            value={desc}
+            onChangeText={setDesc}
+          />
         </View>
-      </Modal>
-
-      {/* MODAL EDITAR CRÉDITO */}
-      <Modal visible={modalEditar} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalCornerTL} />
-            <View style={styles.modalCornerBR} />
-            <Text style={styles.modalTitle}>◈ EDITAR CRÉDITO</Text>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>DESCRIPCIÓN</Text>
-              <TextInput style={styles.input} placeholder="Nombre del crédito" placeholderTextColor={colors.textMuted} value={editDesc} onChangeText={setEditDesc} />
-            </View>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>DÍA DE VENCIMIENTO</Text>
-              <TextInput style={styles.input} placeholder="Ej: 15" placeholderTextColor={colors.textMuted} value={editDia} onChangeText={setEditDia} keyboardType="numeric" />
-            </View>
-
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>CUOTAS PAGADAS</Text>
-              <TextInput style={styles.input} placeholder={`Máx: ${editando?.cuotas_total || 0}`} placeholderTextColor={colors.textMuted} value={editCuotasPag} onChangeText={setEditCuotasPag} keyboardType="numeric" />
-              <Text style={styles.inputHint}>
-                Total de cuotas: {editando?.cuotas_total || 0}
-              </Text>
-            </View>
-
-            {editando && (
-              <View style={styles.previewCard}>
-                <Text style={styles.previewLabel}>DEUDA RESTANTE ESTIMADA</Text>
-                <Text style={styles.previewValue}>
-                  {formatCLP(Math.max(0, (editando.cuotas_total - (parseInt(editCuotasPag) || 0)) * editando.monto_cuota))}
-                </Text>
-              </View>
-            )}
-
-            <View style={styles.modalButtons}>
-              <PhantomButton style={styles.cancelBtn} onPress={() => setModalEditar(false)}>
-                <Text style={styles.cancelBtnText}>CANCELAR</Text>
-              </PhantomButton>
-              <PhantomButton style={styles.confirmBtn} onPress={handleEditar}>
-                <Text style={styles.confirmBtnText}>GUARDAR</Text>
-              </PhantomButton>
-            </View>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>MONTO TOTAL (CLP)</Text>
+          <MoneyInput
+            value={montoTotal ? parseFloat(montoTotal) : 0}
+            onChangeValue={(val) => setMontoTotal(String(val))}
+            placeholder="Ej: 5.000.000"
+          />
+        </View>
+        <View style={styles.inputRow}>
+          <View style={[styles.inputGroup, { flex: 1 }]}>
+            <Text style={styles.inputLabel}>N° CUOTAS</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Ej: 24"
+              placeholderTextColor={colors.textMuted}
+              value={cuotasTotal}
+              onChangeText={setCuotasTotal}
+              keyboardType="numeric"
+            />
+          </View>
+          <View style={[styles.inputGroup, { flex: 1 }]}>
+            <Text style={styles.inputLabel}>DÍA VENCIMIENTO</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Ej: 15"
+              placeholderTextColor={colors.textMuted}
+              value={diaVencimiento}
+              onChangeText={setDiaVencimiento}
+              keyboardType="numeric"
+            />
           </View>
         </View>
-      </Modal>
+
+        {cuotaPreview && (
+          <View style={styles.previewCard}>
+            <Text style={styles.previewLabel}>◈ CUOTA MENSUAL CALCULADA</Text>
+            <Text style={styles.previewValue}>
+              {cuotaPreview.toLocaleString('es-CL', { style: 'currency', currency: 'CLP', minimumFractionDigits: 0 })}
+            </Text>
+          </View>
+        )}
+
+        <View style={styles.modalButtons}>
+          <PhantomButton style={styles.cancelBtn} onPress={() => {
+            setModalNuevo(false);
+            setDesc(''); setMontoTotal(''); setCuotasTotal(''); setDiaVencimiento('1');
+          }}>
+            <Text style={styles.cancelBtnText}>CANCELAR</Text>
+          </PhantomButton>
+          <PhantomButton style={styles.confirmBtn} onPress={handleAgregar}>
+            <Text style={styles.confirmBtnText}>CONFIRMAR</Text>
+          </PhantomButton>
+        </View>
+      </KeyboardModal>
+
+      {/* MODAL EDITAR CRÉDITO */}
+      <KeyboardModal visible={modalEditar} onClose={() => setModalEditar(false)}>
+        <View style={styles.modalCornerTL} />
+        <View style={styles.modalCornerBR} />
+        <Text style={styles.modalTitle}>◈ EDITAR CRÉDITO</Text>
+
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>DESCRIPCIÓN</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Nombre del crédito"
+            placeholderTextColor={colors.textMuted}
+            value={editDesc}
+            onChangeText={setEditDesc}
+          />
+        </View>
+
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>DÍA DE VENCIMIENTO</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Ej: 15"
+            placeholderTextColor={colors.textMuted}
+            value={editDia}
+            onChangeText={setEditDia}
+            keyboardType="numeric"
+          />
+        </View>
+
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>CUOTAS PAGADAS</Text>
+          <TextInput
+            style={styles.input}
+            placeholder={`Máx: ${editando?.cuotas_total || 0}`}
+            placeholderTextColor={colors.textMuted}
+            value={editCuotasPag}
+            onChangeText={setEditCuotasPag}
+            keyboardType="numeric"
+          />
+          <Text style={styles.inputHint}>Total de cuotas: {editando?.cuotas_total || 0}</Text>
+        </View>
+
+        {editando && (
+          <View style={styles.previewCard}>
+            <Text style={styles.previewLabel}>DEUDA RESTANTE ESTIMADA</Text>
+            <Text style={styles.previewValue}>
+              {Math.max(0, (editando.cuotas_total - (parseInt(editCuotasPag) || 0)) * editando.monto_cuota)
+                .toLocaleString('es-CL', { style: 'currency', currency: 'CLP', minimumFractionDigits: 0 })}
+            </Text>
+          </View>
+        )}
+
+        <View style={styles.modalButtons}>
+          <PhantomButton style={styles.cancelBtn} onPress={() => setModalEditar(false)}>
+            <Text style={styles.cancelBtnText}>CANCELAR</Text>
+          </PhantomButton>
+          <PhantomButton style={styles.confirmBtn} onPress={handleEditar}>
+            <Text style={styles.confirmBtnText}>GUARDAR</Text>
+          </PhantomButton>
+        </View>
+      </KeyboardModal>
     </View>
   );
 }
@@ -465,4 +521,6 @@ const styles = StyleSheet.create({
   cancelBtnText: { color: colors.textSecondary, fontSize: typography.sm, fontFamily: fonts.bold, letterSpacing: 2 },
   confirmBtn:    { flex: 1, padding: spacing.md, borderRadius: 4, backgroundColor: colors.credit, alignItems: 'center' },
   confirmBtnText:{ color: colors.background, fontSize: typography.sm, fontFamily: fonts.bold, letterSpacing: 2 },
+  creditoHeaderRight: { alignItems: 'flex-end', gap: 2 },
+  creditoFechaTermino: { color: colors.textMuted, fontSize: typography.xs - 1, fontFamily: fonts.medium },
 });

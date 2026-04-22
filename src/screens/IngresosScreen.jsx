@@ -5,10 +5,13 @@ import {
   TextInput, Modal, Animated, RefreshControl, Alert
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { setConfig, getConfig, agregarIngresoExtra, obtenerIngresosExtra, eliminarIngresoExtra } from '../db/database';
+import { setConfig, getConfig, agregarIngresoExtra, obtenerIngresosExtra, eliminarIngresoExtra, setSueldo, getSueldo } from '../db/database';
 import { colors, typography, spacing, borderRadius, fonts } from '../theme/phantomUI';
 import MonthSelector from '../components/MonthSelector';
 import PhantomButton from '../components/PhantomButton';
+import MoneyInput from '../components/MoneyInput';
+import KeyboardModal from '../components/KeyboardModal';
+
 
 const MESES = [
   'Enero','Febrero','Marzo','Abril','Mayo','Junio',
@@ -52,7 +55,7 @@ export default function IngresosScreen() {
   const [monto,        setMonto]        = useState('');
 
   const cargarDatos = useCallback(() => {
-    setSueldoBase(parseFloat(getConfig('sueldo_base', '0')));
+    setSueldoBase(getSueldo(mes, anio));
     setIngresosExtra(obtenerIngresosExtra(mes, anio));
   }, [mes, anio]);
 
@@ -78,17 +81,17 @@ export default function IngresosScreen() {
   const totalIngresos = sueldoBase + totalExtra;
 
   const handleGuardarSueldo = () => {
-    const montoNum = parseFloat(nuevoSueldo.replace(/\./g, '').replace(',', '.'));
+    const montoNum = parseFloat(nuevoSueldo);
     if (isNaN(montoNum) || montoNum < 0) { Alert.alert('Error', 'Ingresa un monto válido'); return; }
-    setConfig('sueldo_base', montoNum);
+    setSueldo(montoNum, mes, anio);
     setModalSueldo(false);
     setNuevoSueldo('');
     cargarDatos();
   };
 
   const handleAgregarExtra = () => {
-    if (!descripcion.trim() || !monto.trim()) { Alert.alert('Error', 'Completa todos los campos'); return; }
-    const montoNum = parseFloat(monto.replace(/\./g, '').replace(',', '.'));
+    if (!descripcion.trim() || !monto) { Alert.alert('Error', 'Completa todos los campos'); return; }
+    const montoNum = parseFloat(monto);
     if (isNaN(montoNum) || montoNum <= 0) { Alert.alert('Error', 'Ingresa un monto válido'); return; }
     agregarIngresoExtra(descripcion.trim(), montoNum, mes, anio);
     setDescripcion(''); setMonto('');
@@ -161,7 +164,7 @@ export default function IngresosScreen() {
             <View style={styles.sueldoInfo}>
               <Text style={styles.sueldoLabel}>SUELDO MENSUAL</Text>
               <Text style={styles.sueldoMonto}>{formatCLP(sueldoBase)}</Text>
-              <Text style={styles.sueldoSub}>Aplica todos los meses</Text>
+              <Text style={styles.sueldoSub}>{`Aplica a ${MESES[mes - 1]} ${anio}`}</Text>
             </View>
             <PhantomButton
               style={styles.editBtn}
@@ -221,75 +224,61 @@ export default function IngresosScreen() {
       </PhantomButton>
 
       {/* MODAL SUELDO */}
-      <Modal visible={modalSueldo} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalCornerTL} />
-            <View style={styles.modalCornerBR} />
-            <Text style={styles.modalTitle}>◈ SUELDO BASE</Text>
-            <Text style={styles.modalSubtitle}>Este monto se usará en todos los meses automáticamente</Text>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>MONTO MENSUAL (CLP)</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Ej: 800000"
-                placeholderTextColor={colors.textMuted}
-                value={nuevoSueldo}
-                onChangeText={setNuevoSueldo}
-                keyboardType="numeric"
-              />
-            </View>
-            <View style={styles.modalButtons}>
-              <PhantomButton style={styles.cancelBtn} onPress={() => { setModalSueldo(false); setNuevoSueldo(''); }}>
-                <Text style={styles.cancelBtnText}>CANCELAR</Text>
-              </PhantomButton>
-              <PhantomButton style={styles.confirmBtn} onPress={handleGuardarSueldo}>
-                <Text style={styles.confirmBtnText}>GUARDAR</Text>
-              </PhantomButton>
-            </View>
-          </View>
+      <KeyboardModal visible={modalSueldo} onClose={() => { setModalSueldo(false); setNuevoSueldo(''); }}>
+        <View style={styles.modalCornerTL} />
+        <View style={styles.modalCornerBR} />
+        <Text style={styles.modalTitle}>◈ SUELDO BASE</Text>
+        <Text style={styles.modalSubtitle}>Este monto se usará en todos los meses automáticamente</Text>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>MONTO MENSUAL (CLP)</Text>
+          <MoneyInput
+            value={nuevoSueldo ? parseFloat(nuevoSueldo) : 0}
+            onChangeValue={(val) => setNuevoSueldo(String(val))}
+            placeholder="Ej: 800.000"
+          />
         </View>
-      </Modal>
+        <View style={styles.modalButtons}>
+          <PhantomButton style={styles.cancelBtn} onPress={() => { setModalSueldo(false); setNuevoSueldo(''); }}>
+            <Text style={styles.cancelBtnText}>CANCELAR</Text>
+          </PhantomButton>
+          <PhantomButton style={styles.confirmBtn} onPress={handleGuardarSueldo}>
+            <Text style={styles.confirmBtnText}>GUARDAR</Text>
+          </PhantomButton>
+        </View>
+      </KeyboardModal>
 
       {/* MODAL INGRESO EXTRA */}
-      <Modal visible={modalExtra} transparent animationType="slide">
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalCornerTL} />
-            <View style={styles.modalCornerBR} />
-            <Text style={styles.modalTitle}>◈ INGRESO EXTRA</Text>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>DESCRIPCIÓN</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Ej: Freelance, Bono..."
-                placeholderTextColor={colors.textMuted}
-                value={descripcion}
-                onChangeText={setDescripcion}
-              />
-            </View>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>MONTO (CLP)</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Ej: 150000"
-                placeholderTextColor={colors.textMuted}
-                value={monto}
-                onChangeText={setMonto}
-                keyboardType="numeric"
-              />
-            </View>
-            <View style={styles.modalButtons}>
-              <PhantomButton style={styles.cancelBtn} onPress={() => { setModalExtra(false); setDescripcion(''); setMonto(''); }}>
-                <Text style={styles.cancelBtnText}>CANCELAR</Text>
-              </PhantomButton>
-              <PhantomButton style={styles.confirmBtn} onPress={handleAgregarExtra}>
-                <Text style={styles.confirmBtnText}>CONFIRMAR</Text>
-              </PhantomButton>
-            </View>
-          </View>
+      <KeyboardModal visible={modalExtra} onClose={() => { setModalExtra(false); setDescripcion(''); setMonto(''); }}>
+        <View style={styles.modalCornerTL} />
+        <View style={styles.modalCornerBR} />
+        <Text style={styles.modalTitle}>◈ INGRESO EXTRA</Text>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>DESCRIPCIÓN</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Ej: Freelance, Bono..."
+            placeholderTextColor={colors.textMuted}
+            value={descripcion}
+            onChangeText={setDescripcion}
+          />
         </View>
-      </Modal>
+        <View style={styles.inputGroup}>
+          <Text style={styles.inputLabel}>MONTO (CLP)</Text>
+          <MoneyInput
+            value={monto ? parseFloat(monto) : 0}
+            onChangeValue={(val) => setMonto(String(val))}
+            placeholder="Ej: 150.000"
+          />
+        </View>
+        <View style={styles.modalButtons}>
+          <PhantomButton style={styles.cancelBtn} onPress={() => { setModalExtra(false); setDescripcion(''); setMonto(''); }}>
+            <Text style={styles.cancelBtnText}>CANCELAR</Text>
+          </PhantomButton>
+          <PhantomButton style={styles.confirmBtn} onPress={handleAgregarExtra}>
+            <Text style={styles.confirmBtnText}>CONFIRMAR</Text>
+          </PhantomButton>
+        </View>
+      </KeyboardModal>
     </View>
   );
 }
