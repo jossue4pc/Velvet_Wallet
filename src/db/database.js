@@ -371,3 +371,10 @@ export const registrarAporteFijoMeta = (meta, mes, anio) => {
     `Ahorro auto: ${meta.descripcion}`, meta.aporte_fijo, 'Ahorro', mes, anio, 1
   );
 };
+
+export const editarGastoVariable = (id, monto) => {
+  return db.runSync(
+    'UPDATE gastos_variables SET monto = ? WHERE id = ?',
+    [monto, id]
+  );
+};

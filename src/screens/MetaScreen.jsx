@@ -167,10 +167,24 @@ export default function MetaScreen() {
     if (isNaN(montoMov) || montoMov <= 0) { Alert.alert('Error', 'Monto inválido'); return; }
     if (montoMov > meta.monto_actual) { Alert.alert('Error', 'No puedes retirar más de lo ahorrado'); return; }
     actualizarMontoMeta(meta.id, meta.monto_actual - montoMov);
+
+    // Buscar el gasto de ahorro más reciente del mes
     const gastosAhorro = obtenerGastosVariables(now.getMonth() + 1, now.getFullYear())
       .filter(g => g.es_ahorro === 1)
       .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-    if (gastosAhorro.length > 0) eliminarGastoVariable(gastosAhorro[0].id);
+
+    if (gastosAhorro.length > 0) {
+      const gastoReciente = gastosAhorro[0];
+      if (gastoReciente.monto <= montoMov) {
+        // Eliminar el gasto completo
+        eliminarGastoVariable(gastoReciente.id);
+      } else {
+        // Reducir el gasto en el monto retirado
+        const { editarGastoVariable } = require('../db/database');
+        editarGastoVariable(gastoReciente.id, gastoReciente.monto - montoMov);
+      }
+    }
+
     agregarMovimientoMeta(meta.id, 'retiro', montoMov, '', now.getMonth() + 1, now.getFullYear());
     setMontoMov(0);
     setModalRetirar(false);
